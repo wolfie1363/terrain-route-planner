@@ -1,6 +1,6 @@
 # Terrain route planner
 
-Compare walking routes around a user-selected start. Enter decimal latitude and longitude, choose a 1–16 km map width, then tap the map or enter a pickup coordinate. Changing scale keeps the same geographic pickup. The 64 × 64 grid adapts to the map width.
+Compare walking routes around a user-selected start. Enter decimal latitude and longitude, choose a 1–16 km map width, then tap the map or enter a pickup coordinate. Changing scale keeps the same geographic pickup. The 128 × 128 grid adapts to the map width.
 
 ## Run locally
 
@@ -15,6 +15,10 @@ Open http://localhost:8000. Loading a new area requires internet access. The loc
 
 ## Data and model
 
-Copernicus DEM GLO-30 supplies surface elevation. ESA WorldCover 2021 v200 (CC BY 4.0) supplies mapped permanent water, class 80. The server samples land cover on an 8 × 8 subgrid per routing cell. A cell with any sampled water is blocked. Missing data is also blocked. This can miss narrow streams and can expand shorelines. The app does not model bridges, seasonal flows, land access or field conditions.
+Copernicus DEM GLO-30 supplies surface elevation. ESA WorldCover 2021 v200 (CC BY 4.0) supplies mapped permanent water, class 80. The server samples land cover on an 8 × 8 subgrid per routing cell. A cell with any sampled water receives a 100× planning penalty by default, or can be blocked. Both alternatives honor this setting. The reported water distance is exposure to flagged cells, not measured channel width. Missing data is also blocked. This can miss narrow streams and can expand shorelines. The app does not model bridges, seasonal flows, land access or field conditions.
 
-Dijkstra searches eight neighbors, excluding diagonal shortcuts across blocked corners. The weighted step cost is horizontal distance × (1 + slope weight × grade²). Distance is approximated in a local grid centered on the start. Areas must lie between 60°S and 84°N, within the source coverage and on one side of the international date line. Unavailable tiles produce a coverage error.
+Dijkstra searches eight neighbors, excluding diagonal shortcuts across blocked corners. The weighted step cost is horizontal distance × (1 + slope weight × grade²) × mean endpoint terrain factor. Distance is approximated in a local grid centered on the start. Areas must lie between 60°S and 84°N, within the source coverage and on one side of the international date line. Unavailable tiles produce a coverage error.
+
+The background selector displays elevation or georeferenced Esri World Imagery under the same routes and water mask. Imagery requires internet access and does not affect route cost. At 1 km map width a routing cell is 7.8 m across. The underlying GLO-30 surface elevation still has about 30 m horizontal spacing. Sub-cell ledges, especially under canopy, may be absent in both views.
+
+Land-cover defaults use grass as a 1× reference, tree cover 1.2×, shrubland 1.5× and wetlands/mangroves 1.8×. Other land stays at baseline. The slider blends these factors toward 1×. The mapping to WorldCover is a modeling assumption informed by [published walking research](https://doi.org/10.1371/journal.pone.0228682) and [terrain coefficients](https://www.govinfo.gov/content/pkg/GOVPUB-D104-PURL-gpo13946/pdf/GOVPUB-D104-PURL-gpo13946.pdf#page=42). These scores rank routes rather than estimating calories or minutes.
