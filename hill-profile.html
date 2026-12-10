@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hillside line of sight</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f1e8;color:#20362c;font:16px/1.5 system-ui,sans-serif}main{max-width:850px;margin:6vh auto;padding:24px}h1{font:normal clamp(2rem,6vw,3.7rem)/1.1 Georgia,serif;margin:0}figure{margin:24px 0 12px;border:1px solid #839185;border-radius:12px;overflow:hidden;background:#f9fbf4}svg{width:100%;display:block}.handle{cursor:ew-resize;touch-action:none}fieldset{border:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:24px}label{display:block;font-weight:600}input{width:100%;accent-color:#31594c}output{display:block;font-weight:650;margin:16px 0}svg text{font:600 16px system-ui;paint-order:stroke;stroke:#f9fbf4;stroke-width:4;fill:#20362c}
+</style>
+<main><h1>Hillside line of sight</h1>
+<p>Drag the observer or the flag along the fictional hillside. Move them onto the same slope, then put the ridge between them.</p>
+<figure><svg id="scene" viewBox="0 0 800 300" role="img" aria-label="Side view of a hillside, an observer, a flag, and the straight sightline between them">
+<path id="hill" fill="#b4bea0" stroke="#526b57" stroke-width="2"/>
+<line id="far" stroke="#704b38" stroke-dasharray="5 6" stroke-width="2"/>
+<line id="near" stroke="#17726b" stroke-width="3"/>
+<circle id="hit" r="6" fill="#ae4626" stroke="#fff" stroke-width="2"/>
+<g class="handle" id="observer"><rect x="-23" y="-49" width="46" height="58" fill="transparent"/><line y2="-20" stroke="#20362c" stroke-width="4"/><circle cy="-23" r="6" fill="#20362c"/><text y="-38" text-anchor="middle">Observer</text></g>
+<g class="handle" id="flag"><rect x="-23" y="-54" width="46" height="62" fill="transparent"/><path d="M0 0V-32" stroke="#20362c" stroke-width="3"/><path d="M0 -32l19 6-19 6Z" fill="#aa4e34"/><text y="-42" text-anchor="middle">Flag</text></g>
+</svg></figure>
+<output id="status" aria-live="polite"></output>
+<fieldset><label>Observer position<input id="a" type="range" min="48" max="752" value="150"></label><label>Flag position<input id="b" type="range" min="48" max="752" value="640"></label></fieldset>
+</main><script>
+const ridge=[[0,235],[100,212],[200,202],[285,160],[366,81],[430,120],[520,210],[620,222],[720,189],[800,177]];
+const el=id=>document.getElementById(id);
+el('hill').setAttribute('d','M'+ridge.map(p=>p.join(' ')).join(' L')+' V302 H0 Z');
+function ground(x){
+ const i=ridge.findIndex(p=>p[0]>=x);
+ if(i===0)return ridge[0][1];
+ const [l,h]=ridge[i-1],[r,k]=ridge[i];
+ return h+(k-h)*(x-l)/(r-l);
+}
+// Both the hillside and sight ray are straight between consecutive vertices.
+function firstContact(a,b){
+ if(a.x===b.x)return null;
+ const xs=ridge.map(p=>p[0]).filter(x=>x>Math.min(a.x,b.x)&&x<Math.max(a.x,b.x));
+ if(a.x>b.x)xs.reverse();
+ let prev=a.x,gap=ground(prev)-a.y;
+ for(const x of [...xs,b.x]){
+  const y=a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x);
+  const next=ground(x)-y;
+  if(next<=0){
+   const cross=prev+(x-prev)*gap/(gap-next);
+   return {x:cross,y:ground(cross)};
+  }
+  prev=x;gap=next;
+ }
+ return null;
+}
+function line(id,a,b){
+ for(const [k,v] of Object.entries({x1:a.x,y1:a.y,x2:b.x,y2:b.y}))el(id).setAttribute(k,v);
+}
+function render(){
+ const x=Number(el('a').value),z=Number(el('b').value);
+ const a={x,y:ground(x)-23},b={x:z,y:ground(z)-32};
+ const contact=firstContact(a,b);
+ line('near',a,contact||b);line('far',contact||b,b);
+ el('hit').style.display=contact?'':'none';
+ if(contact){el('hit').setAttribute('cx',contact.x);el('hit').setAttribute('cy',contact.y)}
+ el('observer').setAttribute('transform','translate('+x+' '+ground(x)+')');
+ el('flag').setAttribute('transform','translate('+z+' '+ground(z)+')');
+ el('status').textContent=contact?'Blocked · The orange dot marks where the hillside first meets the sightline.':'Clear · The observer can see the top of the flag.';
+}
+for(const [id,slider] of [['observer','a'],['flag','b']]){
+ const handle=el(id),input=el(slider);
+ handle.onpointerdown=e=>{handle.setPointerCapture(e.pointerId);e.preventDefault()};
+ handle.onpointermove=e=>{
+  if(!handle.hasPointerCapture(e.pointerId))return;
+  const matrix=el('scene').getScreenCTM();
+  if(!matrix)return;
+  const local=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+  input.value=Math.round(local.x);render();
+ };
+ input.oninput=render;
+}
+render();
+</script></html>
