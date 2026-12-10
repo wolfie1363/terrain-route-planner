@@ -4,14 +4,18 @@
 *{box-sizing:border-box}body{margin:0;background:#f4f3ed;color:#20362c;font:16px/1.45 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:28px}h1{font:normal clamp(32px,6vw,58px)/1.05 Georgia;margin:8px 0}header p,small{color:#4d6057}section{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);gap:24px}canvas{width:100%;height:auto;display:block;cursor:crosshair;border:1px solid #69796e;border-radius:8px}aside{padding:18px;background:#fff;border-radius:8px;align-self:start}label{display:block;margin:10px 0 4px;font-weight:600}input,select,button{font:inherit;max-width:100%}input{width:100%}input[type=text],select{padding:7px;border:1px solid #819086;border-radius:4px}button{background:#25593f;color:white;border:0;padding:8px 14px;border-radius:4px;margin:9px 0;cursor:pointer}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 3px;border-bottom:1px solid #ddd}figure{margin:0}figcaption{margin:8px 0}.weighted{color:#004570}.short{color:#883c18}footer{margin:18px 0;font-size:13px}a{color:inherit}@media(max-width:700px){main{padding:16px}section{grid-template-columns:1fr}}
 canvas{background:#d7dfd8}fieldset{border:0;margin:0;padding:0}select{width:100%}#extent{display:block;margin-top:6px}
 </style><main><header><small>OFF-TRAIL WALKING</small><h1>Terrain route comparison</h1><p>Center the map on your start, choose a scale, then tap a nearby pickup point.</p></header>
-<section><figure><canvas id="map" width="512" height="512" aria-label="Elevation map. Tap land to choose a pickup, or enter coordinates in the form."></canvas><figcaption><b class="weighted">Solid blue</b> · weighted route &nbsp; <b class="short">Dashed orange</b> · shortest walkable route</figcaption><small>North up · blue areas are mapped permanent water · gray cells have missing data.</small><small id="extent"></small></figure><aside>
+<section><figure><canvas id="map" width="512" height="512" aria-label="Elevation map. Tap land to choose a pickup, or enter coordinates in the form."></canvas><figcaption><b class="weighted">Solid blue</b> · weighted route &nbsp; <b class="short">Dashed orange</b> · distance baseline (same water policy)</figcaption><small>North up · blue areas are mapped permanent water · gray cells have missing data.</small><small id="extent"></small><small>Elevation source spacing is about 30 m. A 10-foot drop can fall between samples or be hidden by trees. Imagery is for visual inspection only.</small></figure><aside>
 <form id="load"><label for="start">Start latitude, longitude</label><input id="start" type="text" placeholder="39.09, -104.88" required><label for="scale">Map width, centered on start</label><select id="scale"><option value="1">1 km</option><option value="2">2 km</option><option value="4" selected>4 km</option><option value="8">8 km</option><option value="16">16 km</option></select><button>Load area</button></form>
-<fieldset id="controls" disabled><form id="coords"><label for="finish">Pickup latitude, longitude</label><input id="finish" type="text" required placeholder="Tap map or enter coordinates"><button>Set pickup</button></form><label for="weight">Prefer gentler grades · <output id="value">50</output></label><input id="weight" type="range" min="0" max="100" value="50"></fieldset>
-<p id="status" role="status">Enter a start coordinate to load the terrain.</p><table><thead><tr><th>Route</th><th>Distance</th><th>Ascent</th><th>Peak grade</th></tr></thead><tbody id="results"></tbody></table></aside></section>
+<fieldset id="controls" disabled><label for="layer">Map background</label><select id="layer"><option value="terrain">Elevation</option><option value="photo">Satellite / aerial imagery</option></select><small id="imageryStatus" role="status"></small><form id="coords"><label for="finish">Pickup latitude, longitude</label><input id="finish" type="text" required placeholder="Tap map or enter coordinates"><button>Set pickup</button></form><label for="waterPolicy">Mapped water</label><select id="waterPolicy"><option value="100">Strongly avoid · 100× cost</option><option value="block">Block crossings</option></select>
+<label for="cover">Land-cover weight · <output id="coverValue">100%</output></label><input id="cover" type="range" min="0" max="100" value="100">
+<details><summary>Terrain cost assumptions</summary><small>Grassland 1×, tree cover 1.2×, shrubland 1.5×, wetlands and mangroves 1.8×. Other land stays at baseline. Each cell averages its sampled cover mix. These are planning proxies for light brush, heavy brush and bog. Canopy does not measure undergrowth. <a href="https://doi.org/10.1371/journal.pone.0228682">Walking study</a> · <a href="https://www.govinfo.gov/content/pkg/GOVPUB-D104-PURL-gpo13946/pdf/GOVPUB-D104-PURL-gpo13946.pdf#page=42">Terrain coefficients</a></small></details>
+<label for="weight">Prefer gentler grades · <output id="value">50</output></label><input id="weight" type="range" min="0" max="100" value="50"></fieldset>
+<p id="status" role="status">Enter a start coordinate to load the terrain.</p><table><thead><tr><th>Route</th><th>Distance</th><th>Ascent</th><th>Peak grade</th><th>Water</th></tr></thead><tbody id="results"></tbody></table></aside></section>
 <footer>Terrain study. Elevation from <a href="https://registry.opendata.aws/copernicus-dem/">Copernicus DEM GLO-30</a>. Water from <a href="https://esa-worldcover.org/en/data-access">ESA WorldCover 2021 v200</a> (CC BY 4.0), sampled onto the routing grid. Small streams, seasonal water, crossings and current conditions can be missing.</footer></main><script>
 'use strict';
 const byId=id=>document.getElementById(id);
-const N=64, canvas=byId('map'),ctx=canvas.getContext('2d'),size=canvas.width/N;
+let N=64, size;
+const canvas=byId('map'),ctx=canvas.getContext('2d');
 let area=null, start=null, finish=null, pickup=null, request=0;
 function parsePair(text){
  const fields=text.split(',').map(s=>s.trim());
@@ -29,44 +33,116 @@ function locationAt(i){
  const [w,s,e,n]=area.bounds;
  return [n-(Math.floor(i/N)+0.5)*(n-s)/N,w+(i%N+0.5)*(e-w)/N];
 }
-function route(a,b,w){
+// Binary min-heap of [cost, cell] entries. Discard stale entries after popping.
+function pushCost(heap, entry){
+ let child=heap.length;
+ heap.push(entry);
+ while(child>0){
+  const parent=Math.floor((child-1)/2);
+  if(heap[parent][0]<=entry[0])break;
+  heap[child]=heap[parent];child=parent;
+ }
+ heap[child]=entry;
+}
+function popCost(heap){
+ const first=heap[0], last=heap.pop();
+ if(heap.length){
+  let parent=0;
+  while(2*parent+1<heap.length){
+   let child=2*parent+1;
+   if(child+1<heap.length && heap[child+1][0]<heap[child][0])child++;
+   if(heap[child][0]>=last[0])break;
+   heap[parent]=heap[child];parent=child;
+  }
+  heap[parent]=last;
+ }
+ return first;
+}
+function route(a,b,w,landWeight,waterCost){
+ const blocked=i=>area.mask[i]===2 || (area.mask[i]===1 && waterCost===Infinity);
+ const factor=i=>area.mask[i]===1?waterCost:1+landWeight*(area.landCost[i]-1);
  const {heights,mask,meters}=area;
  const diagonal=meters*Math.SQRT2;
- const cost=new Float64Array(N*N).fill(Infinity), prev=new Int32Array(N*N).fill(-1), seen=new Uint8Array(N*N);
+ const cost=new Float64Array(N*N).fill(Infinity), prev=new Int32Array(N*N).fill(-1);
  cost[a]=0;
- while(true){
-  let i=-1,min=Infinity;
-  for(let k=0;k<cost.length;k++)if(!seen[k]&&cost[k]<min){i=k;min=cost[k]}
+ const heap=[[0,a]];
+ while(heap.length){
+  const [min,i]=popCost(heap);
+  if(min!==cost[i])continue;
   if(i===b)break;
-  if(i<0)throw Error('No connected route.');
-  seen[i]=1;
+
   const x=i%N,y=Math.floor(i/N);
   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
    if((!dx&&!dy)||x+dx<0||x+dx>=N||y+dy<0||y+dy>=N)continue;
    const j=i+dx+dy*N,dist=dx&&dy?diagonal:meters,grade=(heights[j]-heights[i])/dist;
-   if(mask[j] || (dx && dy && (mask[i+dx] || mask[i+dy*N])))continue;
-   const next=min+dist*(1+w*grade*grade);
-   if(next<cost[j]){cost[j]=next;prev[j]=i}
+   if(blocked(j))continue;
+   if(dx && dy){
+    const sideX=i+dx,sideY=i+dy*N;
+    if(blocked(sideX)||blocked(sideY))continue;
+    // A dry diagonal must not slip across a water corner without paying for it.
+    if(!mask[i] && !mask[j] && (mask[sideX] || mask[sideY]))continue;
+   }
+   const next=min+dist*(1+w*grade*grade)*(factor(i)+factor(j))/2;
+   if(next<cost[j]){cost[j]=next;prev[j]=i;pushCost(heap,[next,j])}
   }
  }
- const path=[];let distance=0,ascent=0,peak=0;
+ if(!Number.isFinite(cost[b]))throw Error('No connected route.');
+ const path=[];let distance=0,ascent=0,peak=0,waterMeters=0;
  for(let j=b;j!==-1;j=prev[j]){
   path.push(j);const k=prev[j];if(k<0)break;
   const d=j%N!==k%N&&Math.floor(j/N)!==Math.floor(k/N)?diagonal:meters;
+  waterMeters+=d*((mask[j]===1)+(mask[k]===1))/2;
   const rise=heights[j]-heights[k];distance+=d;ascent+=Math.max(0,rise);peak=Math.max(peak,Math.abs(rise)/d);
  }
- return {path,distance,ascent,peak};
+ return {path,distance,ascent,peak,waterMeters};
 }
 function point(i){return [(i%N+0.5)*size,(Math.floor(i/N)+0.5)*size]}
 function draw(path,color,width,dashes){
  ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dashes);
  path.forEach((i,k)=>{const [x,y]=point(i);if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.stroke();ctx.setLineDash([]);
 }
+let photo=null;
+async function updateLayer(){
+ if(!area)return;
+ const region=area;
+ const status=byId('imageryStatus');
+ const enabled=byId('layer').value==='photo';
+ status.textContent='';
+ render();
+ if(!enabled)return;
+ const credit=' Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community.';
+ if(photo){status.textContent=credit;return}
+ status.textContent='Loading imagery…';
+ try{
+  const [w,s,e,n]=region.bounds;
+  const service='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export';
+  const query=new URLSearchParams({bbox:region.bounds.join(','),bboxSR:4326,imageSR:4326,
+   size:'1024,'+Math.round(1024*(n-s)/(e-w)),format:'jpg',f:'json'});
+  const response=await fetch(service+'?'+query);
+  if(!response.ok)throw Error();
+  const info=await response.json();
+  if(!info.href||!info.extent)throw Error();
+  const image=new Image();
+  image.src=info.href;
+  await image.decode();
+  if(area!==region || byId('layer').value!=='photo')return;
+  const {xmin,xmax,ymin,ymax}=info.extent;
+  photo={image,crop:[(w-xmin)/(xmax-xmin)*image.width,(ymax-n)/(ymax-ymin)*image.height,
+   (e-w)/(xmax-xmin)*image.width,(n-s)/(ymax-ymin)*image.height]};
+  status.textContent=credit;
+  render();
+ }catch{
+  if(area===region && byId('layer').value==='photo')status.textContent='Imagery unavailable. Showing elevation.';
+ }
+}
 function drawTerrain(){
  const {heights,mask}=area;
+ const usePhoto=photo && byId('layer').value==='photo';
+ if(usePhoto)ctx.drawImage(photo.image,...photo.crop,0,0,canvas.width,canvas.height);
  const valid=heights.filter((_,i)=>mask[i]!==2);
  const low=Math.min(...valid), span=Math.max(1,Math.max(...valid)-low);
  heights.forEach((z,i)=>{
+  if(usePhoto && !mask[i])return;
   const t=(z-low)/span;
   ctx.fillStyle=mask[i]===2?'#999':mask[i]===1?'#6cb8da':'rgb('+[88+145*t,123+102*t,103+87*t].map(Math.round).join(',')+')';
   ctx.fillRect(i%N*size,Math.floor(i/N)*size,size,size);
@@ -79,21 +155,25 @@ function marker(i,label){
 }
 function render(){
  drawTerrain();byId('results').replaceChildren();
+ const landWeight=Number(byId('cover').value)/100;
+ byId('coverValue').value=Math.round(landWeight*100)+'%';
+ const waterCost=byId('waterPolicy').value==='block'?Infinity:100;
  const w=Number(byId('weight').value);byId('value').value=w;
  try{
   if(area.mask[start])throw Error('Start is on mapped water or missing terrain. Choose another start.');
   if(finish===null)throw Error(pickup?'Pickup is outside this view. Increase map width or choose a closer pickup.':'Tap land or enter a pickup coordinate.');
   if(area.mask[finish])throw Error('Pickup is on mapped water or missing terrain. Choose another pickup.');
   if(finish===start)throw Error('Both points occupy one grid cell. Zoom in or choose another pickup.');
-  const shortest=route(start,finish,0),weighted=w?route(start,finish,w):shortest;
+  const shortest=route(start,finish,0,0,waterCost),weighted=(w||landWeight)?route(start,finish,w,landWeight,waterCost):shortest;
   draw(weighted.path,'#004570',5,[]);draw(shortest.path,'#ad4616',3,[6,5]);
-  byId('results').innerHTML=[['Weighted',weighted],['Shortest',shortest]].map(([name,r])=>'<tr><th>'+name+'</th><td>'+(r.distance/1000).toFixed(2)+' km</td><td>'+Math.round(r.ascent)+' m</td><td>'+Math.round(100*r.peak)+'%</td></tr>').join('');
+  byId('results').innerHTML=[['Weighted',weighted],['Baseline',shortest]].map(([name,r])=>'<tr><th>'+name+'</th><td>'+(r.distance/1000).toFixed(2)+' km</td><td>'+Math.round(r.ascent)+' m</td><td>'+Math.round(100*r.peak)+'%</td><td>'+Math.round(r.waterMeters)+' m</td></tr>').join('');
   byId('status').textContent=weighted.path.join()===shortest.path.join()?'Both routes follow the same path.':'Weighted route adds '+Math.round(weighted.distance-shortest.distance)+' m of walking.';
+  if(weighted.waterMeters||shortest.waterMeters)byId('status').textContent+=' Mapped water on route. Depth, current and crossing suitability are unknown.';
  }catch(err){byId('status').textContent=err.message}
  marker(start,'A');marker(finish,'B');
 }
 function invalidate(){
- request++;area=null;ctx.clearRect(0,0,canvas.width,canvas.height);byId('controls').disabled=true;byId('results').replaceChildren();byId('extent').textContent='';
+ photo=null;byId('imageryStatus').textContent='';request++;area=null;ctx.clearRect(0,0,canvas.width,canvas.height);byId('controls').disabled=true;byId('results').replaceChildren();byId('extent').textContent='';
 }
 async function loadArea(){
  invalidate();const token=request;
@@ -103,9 +183,9 @@ async function loadArea(){
   const response=await fetch('/terrain?'+new URLSearchParams({lat:position[0],lon:position[1],km}));
   const data=await response.json();if(token!==request)return;
   if(!response.ok)throw Error(data.error||'Terrain unavailable.');
-  area=data;start=cell(position);finish=pickup?cell(pickup):null;
-  byId('extent').textContent=km+' km across · '+Math.round(area.meters)+' m per grid cell';
-  byId('controls').disabled=false;render();
+  area=data;N=data.grid??Math.sqrt(data.heights.length);size=canvas.width/N;start=cell(position);finish=pickup?cell(pickup):null;
+  byId('extent').textContent=km+' km across · '+area.meters.toFixed(1)+' m per routing cell';
+  byId('controls').disabled=false;updateLayer();
  }catch(err){if(token===request)byId('status').textContent=location.protocol==='file:'?'Start server.py and open the local URL to load terrain.':err.message}
 }
 byId('load').onsubmit=e=>{e.preventDefault();loadArea()};
@@ -119,5 +199,6 @@ canvas.onclick=e=>{
  finish=index(e.clientX-rect.left,rect.width)+N*index(e.clientY-rect.top,rect.height);
  pickup=locationAt(finish);byId('finish').value=pickup.map(n=>n.toFixed(6)).join(', ');render();
 };
-byId('weight').oninput=render;
+byId('cover').oninput=render;byId('waterPolicy').onchange=render;byId('weight').oninput=render;
+byId('layer').onchange=updateLayer;
 </script></html>
