@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 from PIL import Image
+from waterways import channel_mask
 
 ROOT = Path(__file__).resolve().parent
 GRID = 128
@@ -55,7 +56,7 @@ def read_layer(bounds, layer):
 
 
 @lru_cache(maxsize=16)
-def terrain(lat, lon, km):
+def base_terrain(lat, lon, km):
     dy = km / (2 * 111.195)
     dx = dy / math.cos(math.radians(lat))
     bounds = (lon - dx, lat - dy, lon + dx, lat + dy)
@@ -75,6 +76,28 @@ def terrain(lat, lon, km):
         raise ValueError("No usable elevation and water coverage in this area.")
     return dict(bounds=bounds, grid=GRID, meters=km*1000/GRID, heights=np.where(unknown, 0, h).astype(float).round(2).ravel().tolist(),
                 landCost=land_cost.astype(float).round(3).ravel().tolist(), mask=mask.ravel().tolist())
+
+
+@lru_cache(maxsize=16)
+def combined_terrain(lat, lon, km):
+    base = base_terrain(lat, lon, km)
+    channels, zoom = channel_mask(base["bounds"], GRID)
+    mask = np.array(base["mask"]).reshape(GRID, GRID)
+    added = int(((mask == 0) & channels).sum())
+    mask[(mask == 0) & channels] = 1
+    return dict(base, mask=mask.ravel().tolist(), waterCoverage=(
+        f"Satellite water + mapped waterways · {added} additional water cells. "
+        + ("Some small streams may be generalized at this map width." if zoom < 14 else
+           "Mapped channels may include seasonal streams.")))
+
+
+def terrain(lat, lon, km):
+    base = base_terrain(lat, lon, km)
+    try:
+        return combined_terrain(lat, lon, km)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"Waterway layer unavailable: {exc}", flush=True)
+        return dict(base, waterCoverage="Waterway layer unavailable. Only satellite water is used; rivers may be missing. Reload the area to retry.")
 
 
 class Handler(BaseHTTPRequestHandler):
