@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;background:#f4f3ed;color:#20362c;font:16px/1.45 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:28px}h1{font:normal clamp(32px,6vw,58px)/1.05 Georgia;margin:8px 0}header p,small{color:#4d6057}section{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);gap:24px}canvas{width:100%;height:auto;display:block;cursor:crosshair;border:1px solid #69796e;border-radius:8px}aside{padding:18px;background:#fff;border-radius:8px;align-self:start}label{display:block;margin:10px 0 4px;font-weight:600}input,select,button{font:inherit;max-width:100%}input{width:100%}input[type=text],select{padding:7px;border:1px solid #819086;border-radius:4px}button{background:#25593f;color:white;border:0;padding:8px 14px;border-radius:4px;margin:9px 0;cursor:pointer}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 3px;border-bottom:1px solid #ddd}figure{margin:0}figcaption{margin:8px 0}.weighted{color:#004570}.short{color:#883c18}footer{margin:18px 0;font-size:13px}a{color:inherit}@media(max-width:700px){main{padding:16px}section{grid-template-columns:1fr}}
 canvas{background:#d7dfd8}fieldset{border:0;margin:0;padding:0}select{width:100%}#extent{display:block;margin-top:6px}
 </style><main><header><small>OFF-TRAIL WALKING</small><h1>Terrain route comparison</h1><p>Center the map on your start, choose a scale, then tap a nearby pickup point.</p></header>
-<section><figure><canvas id="map" width="512" height="512" aria-label="Elevation map. Tap land to choose a pickup, or enter coordinates in the form."></canvas><figcaption><b class="weighted">Solid blue</b> · weighted route &nbsp; <b class="short">Dashed orange</b> · distance baseline (same water policy)</figcaption><small>North up · blue areas are mapped permanent water · gray cells have missing data.</small><small id="extent"></small><small>Elevation source spacing is about 30 m. A 10-foot drop can fall between samples or be hidden by trees. Imagery is for visual inspection only.</small></figure><aside>
+<section><figure><canvas id="map" width="512" height="512" aria-label="Elevation map. Tap land to choose a pickup, or enter coordinates in the form."></canvas><figcaption><b class="weighted">Solid blue</b> · weighted route &nbsp; <b class="short">Dashed orange</b> · distance baseline (same water policy)</figcaption><small>North up · blue cells contain mapped water · gray cells have missing data.</small><small id="extent"></small><small id="waterCoverage" role="status"></small> <small>Waterways © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small><small>Elevation source spacing is about 30 m. A 10-foot drop can fall between samples or be hidden by trees. Imagery is for visual inspection only.</small></figure><aside>
 <form id="load"><label for="start">Start latitude, longitude</label><input id="start" type="text" placeholder="39.09, -104.88" required><label for="scale">Map width, centered on start</label><select id="scale"><option value="1">1 km</option><option value="2">2 km</option><option value="4" selected>4 km</option><option value="8">8 km</option><option value="16">16 km</option></select><button>Load area</button></form>
 <fieldset id="controls" disabled><label for="layer">Map background</label><select id="layer"><option value="terrain">Elevation</option><option value="photo">Satellite / aerial imagery</option></select><small id="imageryStatus" role="status"></small><form id="coords"><label for="finish">Pickup latitude, longitude</label><input id="finish" type="text" required placeholder="Tap map or enter coordinates"><button>Set pickup</button></form><label for="waterPolicy">Mapped water</label><select id="waterPolicy"><option value="100">Strongly avoid · 100× cost</option><option value="block">Block crossings</option></select>
 <label for="cover">Land-cover weight · <output id="coverValue">100%</output></label><input id="cover" type="range" min="0" max="100" value="100">
@@ -173,7 +173,7 @@ function render(){
  marker(start,'A');marker(finish,'B');
 }
 function invalidate(){
- photo=null;byId('imageryStatus').textContent='';request++;area=null;ctx.clearRect(0,0,canvas.width,canvas.height);byId('controls').disabled=true;byId('results').replaceChildren();byId('extent').textContent='';
+ photo=null;byId('waterCoverage').textContent='';byId('imageryStatus').textContent='';request++;area=null;ctx.clearRect(0,0,canvas.width,canvas.height);byId('controls').disabled=true;byId('results').replaceChildren();byId('extent').textContent='';
 }
 async function loadArea(){
  invalidate();const token=request;
@@ -185,7 +185,7 @@ async function loadArea(){
   if(!response.ok)throw Error(data.error||'Terrain unavailable.');
   area=data;N=data.grid??Math.sqrt(data.heights.length);size=canvas.width/N;start=cell(position);finish=pickup?cell(pickup):null;
   byId('extent').textContent=km+' km across · '+area.meters.toFixed(1)+' m per routing cell';
-  byId('controls').disabled=false;updateLayer();
+  byId('waterCoverage').textContent=data.waterCoverage;byId('controls').disabled=false;updateLayer();
  }catch(err){if(token===request)byId('status').textContent=location.protocol==='file:'?'Start server.py and open the local URL to load terrain.':err.message}
 }
 byId('load').onsubmit=e=>{e.preventDefault();loadArea()};
