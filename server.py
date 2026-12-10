@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
-GRID = 64
+GRID = 128
 SCALES = {1, 2, 4, 8, 16}
 
 
@@ -64,13 +64,17 @@ def terrain(lat, lon, km):
     with ThreadPoolExecutor(max_workers=2) as pool:
         h, cover = pool.map(lambda name: read_layer(bounds, name), ("height", "cover"))
     samples = cover.reshape(GRID, 8, GRID, 8)
+    # Broad cover classes are proxies for footing. Average the sampled mix.
+    factors = np.ones(256, dtype=np.float32)
+    factors[[10, 20, 90, 95]] = [1.2, 1.5, 1.8, 1.8]
+    land_cost = factors[samples].mean(axis=(1, 3))
     water = (samples == 80).any(axis=(1, 3))
     unknown = (samples == 0).any(axis=(1, 3)) | ~np.isfinite(h) | (h == -9999)
     mask = np.where(unknown, 2, water.astype(int))
     if np.all(unknown):
         raise ValueError("No usable elevation and water coverage in this area.")
-    return dict(bounds=bounds, meters=km*1000/GRID, heights=np.where(unknown, 0, h).round().astype(int).ravel().tolist(),
-                mask=mask.ravel().tolist())
+    return dict(bounds=bounds, grid=GRID, meters=km*1000/GRID, heights=np.where(unknown, 0, h).astype(float).round(2).ravel().tolist(),
+                landCost=land_cost.astype(float).round(3).ravel().tolist(), mask=mask.ravel().tolist())
 
 
 class Handler(BaseHTTPRequestHandler):
